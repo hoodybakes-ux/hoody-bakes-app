@@ -1,4 +1,4 @@
-const CACHE_NAME = 'the-whole-loaf-v25';
+const CACHE_NAME = 'the-whole-loaf-v26';
 const ASSETS = [
   '/',
   '/index.html',

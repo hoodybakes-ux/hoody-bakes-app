@@ -246,6 +246,7 @@
     .cook-body { flex: 1; overflow-y: auto; display: flex; flex-direction: column; padding: 1.5rem; }
     .cook-step-counter { font-size: 10px; color: #4A9EA6; letter-spacing: 0.16em; text-transform: uppercase; font-weight: 500; margin-bottom: 0.25rem; }
     .cook-edit-steps { background: none; border: none; color: #8a857f; font-size: 11px; font-weight: 300; text-decoration: underline; padding: 0; margin: 0 0 0.75rem 0; cursor: pointer; display: block; text-align: left; }
+    .cook-up-next { font-size: 13px; color: #9a9590; font-weight: 300; margin: 0.5rem 0 0.75rem; }
     .cook-step-title { font-family: 'Cormorant Garamond', serif; font-size: 34px; color: #F0EDE8; font-weight: 600; line-height: 1.1; margin-bottom: 1rem; }
     .cook-step-body { font-size: 15px; color: #c8c3bc; line-height: 1.75; font-weight: 300; flex: 1; }
     .cook-timer-section { margin-top: 1.5rem; }
@@ -703,6 +704,8 @@
         <div id="cookTimerRunning" style="display:none;">
           <div class="cook-timer-display" id="cookTimerCountdown">0:00</div>
           <div class="cook-timer-lbl" id="cookTimerRunLbl">remaining</div>
+          <div class="cook-up-next" id="cookUpNext"></div>
+          <button class="cook-timer-btn reset-btn" id="cookPhoneTimerBtn" style="display:none;">Ring my phone when time is up</button>
           <button class="cook-timer-btn start" id="cookTimerPauseBtn">Pause</button>
           <button class="cook-timer-btn reset-btn" id="cookTimerResetBtn">Reset Timer</button>
         </div>
@@ -951,6 +954,7 @@
     let cookRecipeId = null;
     let cookResumeEndAt = null;
     let cookResumeRemaining = null;
+    let cookAutoStartIndex = -1;
     const COOK_SESSION_KEY = 'hb_cook';
     function getCookSession() {
       try { return JSON.parse(localStorage.getItem(COOK_SESSION_KEY)); } catch (e) { return null; }
@@ -983,6 +987,7 @@
       cookStepIndex = 0;
       cookResumeEndAt = null;
       cookResumeRemaining = null;
+      cookAutoStartIndex = -1;
       const sess = getCookSession();
       const resuming = sess && sess.recipeId === recipeId && cookSteps.length > 0;
       if (resuming) {
@@ -1090,10 +1095,24 @@
       document.getElementById('cookNextBtn').onclick = isLast ? function() { clearCookSession(); closeCookMode(); openJournalModal(cookRecipeId); } : function() { cookStepIndex++; renderCookStep(); };
       document.getElementById('cookPrevBtn').onclick = function() { cookStepIndex--; renderCookStep(); };
 
-      // Timer
+      // Timer: only WAIT steps (those with minutes) show one
+      const isBulkStep = /bulk/i.test(step.title || '');
       const timerSection = document.getElementById('cookTimerSection');
-      timerSection.style.display = 'block';
       const hasMins = step.mins && step.mins > 0;
+      timerSection.style.display = hasMins ? 'block' : 'none';
+      const nextStepRef = cookSteps[cookStepIndex + 1];
+      document.getElementById('cookUpNext').textContent = nextStepRef ? 'Up next: ' + nextStepRef.title : 'This is the last step';
+      const phoneBtn = document.getElementById('cookPhoneTimerBtn');
+      const cookIsAndroid = /android/i.test(navigator.userAgent);
+      phoneBtn.style.display = 'none';
+      phoneBtn.onclick = function() {
+        const secs = Math.max(1, Math.round(cookTimerRemaining));
+        const msg = encodeURIComponent(step.title || 'Sourdough');
+        try {
+          window.location.href = 'intent:#Intent;action=android.intent.action.SET_TIMER;i.android.intent.extra.alarm.LENGTH=' + secs + ';S.android.intent.extra.alarm.MESSAGE=' + msg + ';B.android.intent.extra.alarm.SKIP_UI=true;end';
+          trackEvent('cook_phone_timer');
+        } catch (e) {}
+      };
       cookTimerRemaining = hasMins ? Math.round(step.mins * 60) : 0;
 
       const idleEl = document.getElementById('cookTimerIdle');
@@ -1175,9 +1194,13 @@
         cookTimerRemaining = 0;
         countdown.textContent = 'Done!';
         countdown.className = 'cook-timer-display done';
-        runLbl.textContent = 'timer complete ✓';
-        pauseBtn.textContent = 'Timer Done ✓';
-        pauseBtn.className = 'cook-timer-btn pause';
+        const nxt = cookSteps[cookStepIndex + 1];
+        runLbl.textContent = 'time is up ✓';
+        document.getElementById('cookUpNext').textContent = nxt ? 'Up next: ' + nxt.title : 'That was the last wait';
+        phoneBtn.style.display = 'none';
+        pauseBtn.textContent = nxt ? 'Go to next step →' : 'Finish';
+        pauseBtn.className = 'cook-timer-btn start';
+        pauseBtn.onclick = function() { document.getElementById('cookNextBtn').click(); };
         try { if (navigator.vibrate) navigator.vibrate([400, 200, 400, 200, 700]); } catch (e) {}
         cookBeep();
         saveCookSession();
@@ -1198,10 +1221,11 @@
         runningEl.style.display = 'block';
         countdown.textContent = formatTime(cookTimerRemaining);
         countdown.className = 'cook-timer-display';
-        runLbl.textContent = 'rings at ' + cookRingClock(cookTimerEndAt) + ' while the app is open; set a phone alarm for long waits';
+        runLbl.textContent = 'rings at ' + cookRingClock(cookTimerEndAt) + ' while the app is open';
         cookTimerRunning = true;
         pauseBtn.textContent = 'Pause';
         pauseBtn.className = 'cook-timer-btn start';
+        if (cookIsAndroid) phoneBtn.style.display = 'block';
         clearInterval(cookTimerInterval);
         cookTimerInterval = setInterval(cookTick, 500);
         saveCookSession();
@@ -1218,7 +1242,7 @@
           pauseBtn.className = 'cook-timer-btn start';
         } else if (cookTimerRemaining > 0) {
           cookTimerEndAt = Date.now() + cookTimerRemaining * 1000;
-          runLbl.textContent = 'rings at ' + cookRingClock(cookTimerEndAt) + ' while the app is open; set a phone alarm for long waits';
+          runLbl.textContent = 'rings at ' + cookRingClock(cookTimerEndAt) + ' while the app is open';
           cookTimerRunning = true;
           pauseBtn.textContent = 'Pause';
           pauseBtn.className = 'cook-timer-btn start';
@@ -1246,6 +1270,7 @@
         saveCookSession();
       };
 
+      let cookSkipAuto = false;
       if (cookResumeEndAt) {
         const rem = Math.ceil((cookResumeEndAt - Date.now()) / 1000);
         idleEl.style.display = 'none';
@@ -1255,10 +1280,11 @@
           cookTimerEndAt = cookResumeEndAt;
           countdown.textContent = formatTime(rem);
           countdown.className = 'cook-timer-display';
-          runLbl.textContent = 'rings at ' + cookRingClock(cookTimerEndAt) + ' while the app is open; set a phone alarm for long waits';
+          runLbl.textContent = 'rings at ' + cookRingClock(cookTimerEndAt) + ' while the app is open';
           cookTimerRunning = true;
           pauseBtn.textContent = 'Pause';
           pauseBtn.className = 'cook-timer-btn start';
+          if (cookIsAndroid) phoneBtn.style.display = 'block';
           clearInterval(cookTimerInterval);
           cookTimerInterval = setInterval(cookTick, 500);
         } else {
@@ -1269,6 +1295,11 @@
         cookTimerRemaining = cookResumeRemaining;
         display.textContent = formatTime(cookTimerRemaining);
         cookResumeRemaining = null;
+        cookSkipAuto = true;
+      }
+      if (hasMins && !isBulkStep && !cookSkipAuto && !cookTimerRunning && cookTimerRemaining > 0 && cookAutoStartIndex !== cookStepIndex) {
+        cookAutoStartIndex = cookStepIndex;
+        startBtn.onclick();
       }
       saveCookSession();
     }
