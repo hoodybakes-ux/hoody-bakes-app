@@ -483,18 +483,8 @@
           </div>
           <div class="form-row">
             <div class="form-group"><label class="form-label">Starter %</label><input class="form-input" type="number" id="bulkStarterPct" placeholder="e.g. 20" /></div>
-            <div class="form-group"><label class="form-label">Flour type</label>
-              <select class="form-input" id="bulkFlourType">
-                <option value="bread">Bread flour</option>
-                <option value="ap">All-purpose / plain</option>
-                <option value="wholemeal">Wholemeal</option>
-                <option value="rye">Rye</option>
-                <option value="spelt">Spelt</option>
-                <option value="einkorn">Einkorn</option>
-              </select>
-            </div>
           </div>
-          <p class="bulk-hint">Measure dough temp at the centre with a probe thermometer after mixing. Your window is based on the average of dough and room temp, because dough drifts toward room temperature as it ferments. Picking a recipe fills in your starter % and flour blend automatically.</p>
+          <p class="bulk-hint">Measure dough temp at the centre with a probe thermometer after mixing. Your window is based on the average of dough and room temp, because dough drifts toward room temperature as it ferments. Picking a recipe fills in your starter % automatically. Count your bulk time from the moment the starter goes into the dough.</p>
         </div>
         <button class="btn-primary" id="bulkCalcBtn">Calculate my window</button>
       </div>
@@ -1878,34 +1868,13 @@
     });
 
     // BULK FERMENT TIMER
-    const BULK_FLOUR_MULT = { ap: 1.05, bread: 1.0, wholemeal: 0.82, rye: 0.70, spelt: 0.88, einkorn: 0.95 };
-    let bulkRecipeMult = 1;
-    function bulkFlourNameMult(name) {
-      const n = String(name || '').toLowerCase();
-      if (n.indexOf('rye') !== -1) return 0.70;
-      if (n.indexOf('whole') !== -1) return 0.82;
-      if (n.indexOf('spelt') !== -1) return 0.88;
-      if (n.indexOf('einkorn') !== -1) return 0.95;
-      if (n.indexOf('plain') !== -1 || n.indexOf('purpose') !== -1) return 1.05;
-      return 1.0;
-    }
-    function bulkBlendMult(blend) {
-      let total = 0;
-      let acc = 0;
-      (blend || []).forEach(function(f) {
-        const q = f.qty || 0;
-        total += q;
-        acc += q * bulkFlourNameMult(f.name);
-      });
-      return total > 0 ? Math.round((acc / total) * 100) / 100 : 1.0;
-    }
     let bulkTempUnit = 'C';
     let bulkTickInterval = null;
     let bulkLastCalc = null;
 
     function bulkToC(v) { return bulkTempUnit === 'F' ? (v - 32) * 5 / 9 : v; }
 
-    const BULK_TEMP_ANCHORS = [[18, 16.5], [19.5, 15], [21, 12], [22.5, 9], [24, 7], [25.5, 6], [27, 5.5]];
+    const BULK_TEMP_ANCHORS = [[18, 16.5], [19.5, 15], [21, 12], [22.5, 9.5], [24, 7], [25.5, 6], [27, 5.5]];
     function bulkBaseHours(tC) {
       const a = BULK_TEMP_ANCHORS;
       if (tC <= a[0][0]) return a[0][1] * Math.pow(1.12, a[0][0] - tC);
@@ -1930,11 +1899,10 @@
         return { factor: Math.round(f * 100) / 100, n: rs.length };
       } catch (e) { return { factor: 1, n: 0 }; }
     }
-    function bulkWindow(doughTempC, ambientTempC, starterPct, flourType) {
+    function bulkWindow(doughTempC, ambientTempC, starterPct) {
       const effC = doughTempC * 0.5 + ambientTempC * 0.5;
-      const sMult = Math.pow(20 / Math.max(1, starterPct), 0.35);
-      const fMult = flourType === 'recipe' ? bulkRecipeMult : (BULK_FLOUR_MULT[flourType] || 1.0);
-      const chartHigh = bulkBaseHours(effC) * sMult * fMult;
+      const sMult = Math.max(0.8, Math.min(1.25, Math.pow(20 / Math.max(1, starterPct), 0.35)));
+      const chartHigh = bulkBaseHours(effC) * sMult;
       const chartMid = (chartHigh * 0.65 + chartHigh) / 2;
       const kf = bulkKitchenFactor();
       const high = chartHigh * kf.factor;
@@ -2026,32 +1994,13 @@
 
     document.getElementById('bulkRecipeSelect').addEventListener('change', function() {
       const sel = document.getElementById('bulkRecipeSelect');
-      const flourSel = document.getElementById('bulkFlourType');
-      let recOpt = flourSel.querySelector('option[value="recipe"]');
       const r = getRecipes().find(function(x) { return x.id === sel.value; });
       if (r && r.flour > 0) {
         document.getElementById('bulkStarterPct').value = Math.round(((r.starter || 0) / r.flour) * 100);
-        if (r.flourBlend && r.flourBlend.length) {
-          bulkRecipeMult = bulkBlendMult(r.flourBlend);
-          if (!recOpt) {
-            recOpt = document.createElement('option');
-            recOpt.value = 'recipe';
-            flourSel.insertBefore(recOpt, flourSel.firstChild);
-          }
-          recOpt.textContent = 'Recipe blend: ' + r.flourBlend.map(function(f) { return f.name; }).join(' + ');
-          flourSel.value = 'recipe';
-        }
-      } else {
-        if (recOpt) {
-          if (flourSel.value === 'recipe') flourSel.value = 'bread';
-          recOpt.remove();
-        }
-        bulkRecipeMult = 1;
       }
       renderBulkRefTable();
     });
     document.getElementById('bulkStarterPct').addEventListener('input', renderBulkRefTable);
-    document.getElementById('bulkFlourType').addEventListener('change', renderBulkRefTable);
 
     document.getElementById('bulkTempC').addEventListener('click', function() {
       if (bulkTempUnit === 'F') {
@@ -2084,10 +2033,9 @@
 
     function renderBulkRefTable() {
       const pct = parseFloat(document.getElementById('bulkStarterPct').value) || 20;
-      const flour = document.getElementById('bulkFlourType').value || 'bread';
       let html = '<tr><th>Dough temp</th><th>Est. window</th><th>Target rise</th></tr>';
       for (let t = 28; t >= 18; t--) {
-        const w = bulkWindow(t, t, pct, flour);
+        const w = bulkWindow(t, t, pct);
         const tempLbl = bulkTempUnit === 'F' ? Math.round(t * 9 / 5 + 32) + '&deg;F' : t + '&deg;C';
         html += '<tr><td>' + tempLbl + '</td><td>' + w.low + ' to ' + w.high + ' h</td><td>' + bulkTargetRise(t) + '</td></tr>';
       }
@@ -2098,14 +2046,13 @@
       const doughRaw = parseFloat(document.getElementById('bulkDoughTemp').value);
       const ambRaw = parseFloat(document.getElementById('bulkAmbientTemp').value);
       const pct = parseFloat(document.getElementById('bulkStarterPct').value);
-      const flour = document.getElementById('bulkFlourType').value;
       if (isNaN(doughRaw) || isNaN(ambRaw) || isNaN(pct)) {
         alert('Please fill in dough temp, ambient temp and starter %.');
         return;
       }
       const doughC = bulkToC(doughRaw);
       const ambC = bulkToC(ambRaw);
-      const w = bulkWindow(doughC, ambC, pct, flour);
+      const w = bulkWindow(doughC, ambC, pct);
       bulkLastCalc = {
         midSecs: w.midSecs, highSecs: w.highSecs, chartMidSecs: w.chartMidSecs,
         rise: bulkTargetRise(w.effC),
